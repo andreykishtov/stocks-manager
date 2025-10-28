@@ -12,6 +12,9 @@ import {
   API_KEY,
   MODEL_ID,
   lastAction,
+  ALPHA_KEY,
+  GOOGLE_API_KEY,
+  AUTO_SELECT_MODEL,
 } from "./config.js";
 import { fetchStockData } from "./data.js";
 import { buildPrompt } from "./prompt.js";
@@ -19,16 +22,61 @@ import { buildPrompt } from "./prompt.js";
 type Action = "BUY" | "SELL" | "HOLD";
 type Decision = { action: Action; qty: number; reason: string };
 
-if (!process.env.GOOGLE_API_KEY) {
+if (!GOOGLE_API_KEY) {
   console.error("Missing GOOGLE_API_KEY in environment.");
   process.exit(1);
 }
-if (!API_KEY) {
-  console.error("Missing INTERACTIVE_ISRAEL_API_KEY in environment.");
+if (!ALPHA_KEY) {
+  console.error("Missing ALPHA_VANTAGE_API_KEY in environment.");
   process.exit(1);
 }
 
-const model = google(MODEL_ID);
+// Ensure the AI SDK sees the key even if it only checks the standard env var
+if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY && GOOGLE_API_KEY) {
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = GOOGLE_API_KEY;
+}
+// Sanitize model id (strip old "models/" prefix if provided)
+const resolvedModelId = (MODEL_ID || "").replace(/^models\//, "");
+// Prefer GA API v1 for better model coverage; pass apiKey explicitly
+let model: any;
+
+async function listModelsAndSelectFirst(): Promise<string> {
+  const url = "https://generativelanguage.googleapis.com/v1/models";
+  const res = await fetch(url, {
+    headers: { "x-goog-api-key": GOOGLE_API_KEY },
+    timeout: 15000 as any,
+  });
+  if (!res.ok) throw new Error(`ListModels ${res.status}`);
+  const json: any = await res.json();
+  const models: any[] = Array.isArray(json.models) ? json.models : [];
+  // Log all available model names once on startup
+  const names = models.map((m) => String(m.name || "").replace(/^models\//, ""));
+  console.log(`Available models (${names.length}):`);
+  for (const n of names) console.log(`- ${n}`);
+  // Pick the first that supports generateContent; fallback to first entry
+  const firstGen = models.find((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"));
+  const chosen = firstGen ?? models[0];
+  if (!chosen) throw new Error("No models returned by ListModels");
+  return String(chosen.name || "").replace(/^models\//, "");
+}
+
+async function initModel(): Promise<void> {
+  // Ensure env var the provider recognizes is set
+  if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY && GOOGLE_API_KEY) {
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = GOOGLE_API_KEY;
+  }
+
+  let resolvedModelId = (MODEL_ID || "").replace(/^models\//, "");
+  if (AUTO_SELECT_MODEL) {
+    try {
+      resolvedModelId = await listModelsAndSelectFirst();
+    } catch (e) {
+      console.warn("ListModels failed; falling back to configured MODEL_ID.");
+    }
+  }
+  model = google(resolvedModelId, { apiKey: GOOGLE_API_KEY, apiVersion: "v1" });
+  console.log(`Using model: ${resolvedModelId} (v1)`);
+}
 
 let invocation = 0;
 const startedAt = Date.now();
@@ -98,6 +146,7 @@ async function tick(): Promise<void> {
       const prompt = buildPrompt({ startedAt, invocation, symbol, stockData: data });
 
       const { text } = await generateText({ model, prompt });
+      console.log(`AI raw output for ${symbol}:`, (text ?? "").trim());
       const decision = parseDecision((text ?? "").trim());
       console.log(`Decision for ${symbol}: ${decision.action} x${decision.qty} — ${decision.reason}`);
 
@@ -112,7 +161,7 @@ async function tick(): Promise<void> {
 }
 
 (async () => {
+  await initModel();
   await tick();
   setInterval(tick, LOOP_MS);
 })();
-
