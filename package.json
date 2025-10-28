@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx src/trader.ts",
+    "start": "tsx src/trader/index.ts",
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
     "list:models": "tsx scripts/list-models.ts"

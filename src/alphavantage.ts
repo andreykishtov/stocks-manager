@@ -23,7 +23,7 @@ export async function avGet(params: QueryParams) {
   const query = toQuery({ ...params, apikey: ALPHA_KEY });
   const url = `${ALPHA_BASE}?${query}`;
 
-  const res = await fetch(url, { timeout: 15_000 as any });
+  const res = await fetch(url, { timeout: 15_000 } as any);
   if (!res.ok) throw new Error(`AlphaVantage ${res.status}`);
 
   const contentType = res.headers.get("content-type") || "";
@@ -77,4 +77,3 @@ export async function fetchSeriesForSymbol(symbol: string) {
       return getDaily(symbol);
   }
 }
-
